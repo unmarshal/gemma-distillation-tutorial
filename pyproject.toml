@@ -1,0 +1,24 @@
+[project]
+name = "fine-tune-tutorial"
+version = "0.1.0"
+requires-python = "==3.12.*"
+dependencies = [
+    "pyarrow==26.0.1",
+    "torch==2.13.0",
+    "transformers==5.17.0",
+]
+
+[tool.uv]
+python-preference = "only-managed"
+environments = ["sys_platform == 'linux' and platform_machine == 'aarch64'"]
+# torch 2.13 pins the wheel with the invalid ARM64 tag. NVIDIA fixed the tag
+# in the post-release: https://github.com/pytorch/pytorch/issues/202632
+override-dependencies = ["nvidia-cusparselt-cu13==0.8.1.post1"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu130" }
+
+[[tool.uv.index]]
+name = "pytorch-cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
