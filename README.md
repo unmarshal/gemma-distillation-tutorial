@@ -29,22 +29,26 @@ the ARM64 wheel tag. Its GPU library is byte-identical to 0.8.1. PyTorch
 2.13.0 pins the original release, so `uv pip check` reports this version
 difference. [Upstream packaging issue](https://github.com/pytorch/pytorch/issues/202632)
 
-## Download the model and dataset
+## Run the tutorial
 
 Request access to [google/gemma-3-270m-it](https://huggingface.co/google/gemma-3-270m-it)
 with your Hugging Face account. Once approved, use `hf auth login` in the
 dev shell or supply an existing `HF_TOKEN` with read access to the model.
 
 ```sh
-nix develop -c just download
+nix develop -c just run
 ```
 
-The recipe downloads two pinned snapshots:
+On the first run, Transformers fetches the Gemma weights and tokenizer, and
+Datasets loads the FoodExtract training split. The revisions are pinned in
+`main.py`. Hugging Face caches the Hub files and the prepared dataset under
+`~/.cache/huggingface/` by default. After a successful first run, you can use
+`HF_HUB_OFFLINE=1 just run` in the dev shell.
 
-- `models/google/gemma-3-270m-it/` contains the weights, tokenizer and chat template.
-- `datasets/FoodExtract-1k/` contains the training data in Parquet format and the dataset card.
+To inspect the cached training shard from the dev shell:
 
-Git ignores both directories. Rerun the same command to resume an interrupted download.
-
-Inspect the training schema from the dev shell with
-`pqrs schema datasets/FoodExtract-1k/data/train-00000-of-00001.parquet`.
+```sh
+shard=$(hf download mrdbourke/FoodExtract-1k data/train-00000-of-00001.parquet \
+  --repo-type dataset --revision 444b184ce8ae14735f2b8043359f87ddb4b8e3ef --quiet)
+pqrs schema "$shard"
+```
