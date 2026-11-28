@@ -1,7 +1,8 @@
 # Teaching a Small Gemma Model to Extract Food and Drinks
 
-This project is based on Daniel Bourke’s *Learn Hugging Face* tutorial, where he
-fine-tunes Gemma 3 270M on FoodExtract-1k to extract food and drinks from text.
+This project builds on Daniel Bourke’s *Learn Hugging Face* tutorial on **offline
+distillation**. Bourke used OpenAI’s `gpt-oss-120b` to label FoodExtract-1k with
+food and drink items, then fine-tuned Gemma 3 270M to reproduce those answers.
 [Read the original tutorial](https://www.learnhuggingface.com/notebooks/hugging_face_llm_full_fine_tune_tutorial).
 
 For the caption “A thermos of mint tea sits beside two oat biscuits,” the expected
@@ -12,9 +13,9 @@ food_items: ['oat biscuits']
 drink_items: ['mint tea']
 ```
 
-We use **offline distillation**. A larger Gemma 4 A4B model reads synthetic captions
-and writes proposed answers. A reviewer checks those answers. We then fine-tune
-Gemma 3 on the accepted examples mixed with the labeled FoodExtract training split.
+We extend Bourke’s recipe with a second teacher, Gemma 4 A4B, which labels an
+additional batch of synthetic captions. We fine-tune Gemma 3 on the reviewed A4B
+answers together with the original `gpt-oss-120b` labels from the FoodExtract training split.
 At inference time, Gemma 3 generates both lists on its own.
 
 ## Set up the Spark
@@ -128,7 +129,7 @@ revision `ac82b4e820549b854eebf28ce6dedaf9fdfa17b3`. FoodExtract revision
 `444b184ce8ae14735f2b8043359f87ddb4b8e3ef` has 1,420 labeled captions.
 We use the dataset's published `gpt-oss-120b-label` answers, split once with
 seed 1, use 1,278 captions for training, and reserve 142 for validation.
-Each accepted teacher answer appears four times per epoch so the smaller synthetic
+Each accepted A4B answer appears four times per epoch so the smaller synthetic
 batch contributes to the updates. With the supplied review, that makes
 **1,278 + 4 × 125 = 1,778 examples per epoch**.
 
