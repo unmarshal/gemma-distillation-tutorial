@@ -1,0 +1,12 @@
+{
+  "languages": {
+    "Python": {
+      "formatter": {
+        "external": {
+          "command": ".venv/bin/black",
+          "arguments": ["--quiet", "--stdin-filename", "{buffer_path}", "-"]
+        }
+      }
+    }
+  }
+}

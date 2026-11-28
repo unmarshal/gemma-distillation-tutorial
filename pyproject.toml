@@ -11,6 +11,10 @@ dependencies = [
     "trl==1.19.0",
 ]
 
+[tool.black]
+line-length = 100
+skip-magic-trailing-comma = true
+
 [tool.uv]
 python-preference = "only-managed"
 environments = ["sys_platform == 'linux' and platform_machine == 'aarch64'"]
@@ -25,3 +29,8 @@ torch = { index = "pytorch-cu130" }
 name = "pytorch-cu130"
 url = "https://download.pytorch.org/whl/cu130"
 explicit = true
+
+[dependency-groups]
+dev = [
+    "black==26.10.1",
+]

@@ -36,14 +36,24 @@ with your Hugging Face account. Once approved, use `hf auth login` in the
 dev shell or supply an existing `HF_TOKEN` with read access to the model.
 
 ```sh
-nix develop -c just run
+nix develop -c just train
 ```
 
 On the first run, Transformers fetches the Gemma weights and tokenizer, and
 Datasets loads the FoodExtract training split. The revisions are pinned in
-`main.py`. Hugging Face caches the Hub files and the prepared dataset under
+`train.py`. Hugging Face caches the Hub files and the prepared dataset under
 `~/.cache/huggingface/` by default. After a successful first run, you can use
-`HF_HUB_OFFLINE=1 just run` in the dev shell.
+`HF_HUB_OFFLINE=1 just train` in the dev shell.
+
+To train with 48 additional synthetic captions, run this from the dev shell:
+
+```sh
+just train --with-synthetic
+```
+
+The examples in `datasets/synthetic-foodextract.jsonl` pair each caption with
+food and drink lists. The script adds them to training after splitting FoodExtract,
+evaluates on the same 142 real captions, and saves to `checkpoints/sdpa-synthetic/`.
 
 To inspect the cached training shard from the dev shell:
 
@@ -52,3 +62,34 @@ shard=$(hf download mrdbourke/FoodExtract-1k data/train-00000-of-00001.parquet \
   --repo-type dataset --revision 444b184ce8ae14735f2b8043359f87ddb4b8e3ef --quiet)
 pqrs schema "$shard"
 ```
+
+## Try a trained checkpoint
+
+From the dev shell, pass a saved checkpoint directory and a caption:
+
+```sh
+just run checkpoints/checkpoint-80 "A bowl of ramen and a glass of lemonade."
+```
+
+The script loads the weights and tokenizer from that directory. It uses the
+training prompt and greedy decoding so you can compare checkpoints on the same caption.
+
+## Inspect the loss for one caption
+
+```sh
+just score checkpoints/checkpoint-80 "A bowl of ramen and a glass of lemonade." --food ramen --drink lemonade
+```
+
+Give the expected extraction with `--food` and `--drink`. Repeat a flag for
+multiple items or omit it for an empty list. Each row scores the next token
+given the caption and all preceding **expected** tokens (teacher forcing).
+The table includes the chat template's end-of-turn marker and final newline.
+It reports the raw logit and the probability of the expected token across the
+whole vocabulary. The per-token loss is `-ln(probability)`. The summary averages
+that loss over the reply tokens and counts how often the top prediction matched.
+
+The scorer zooms in on the expected token with the highest loss and shows the
+assistant prefix and five most likely next tokens there. To explore another
+row from the table, pass its position with `--at N`.
+Change the checkpoint or caption to compare the scores. Use `just run` with
+the same caption to see what happens when the model feeds back its own predictions.

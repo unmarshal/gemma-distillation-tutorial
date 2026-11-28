@@ -1,6 +1,7 @@
 /.direnv/
 /.venv/
 __pycache__/
+/checkpoints/
 /models/
 /datasets/FoodExtract-1k/
 /result
