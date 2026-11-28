@@ -13,10 +13,17 @@ food_items: ['oat biscuits']
 drink_items: ['mint tea']
 ```
 
-We extend Bourke’s recipe with a second teacher, Gemma 4 A4B, which labels an
-additional batch of synthetic captions. We fine-tune Gemma 3 on the reviewed A4B
-answers together with the original `gpt-oss-120b` labels from the FoodExtract training split.
-At inference time, Gemma 3 generates both lists on its own.
+We wanted better drink precision. On our balanced set of 128 synthetic captions,
+our earlier Gemma 3 checkpoint correctly identified only 57 of the 93 drinks it
+predicted (61.3% precision), below our 70% target. It even listed coffee as a
+drink in a caption about a coffee table. Gemma 4 A4B reached 89.8% drink precision
+on the same captions, so we chose it as a second teacher.
+[Drink precision experiments](reports/drink-precision.md)
+
+We use A4B to label a fresh batch of synthetic training captions. We mix the
+reviewed answers with the original `gpt-oss-120b` labels from the FoodExtract
+training split and fine-tune Gemma 3 on both. At inference time, Gemma 3
+generates both lists on its own.
 
 ## Set up the Spark
 
