@@ -1,8 +1,11 @@
 # Teaching a Small Gemma Model to Extract Food and Drinks
 
-This tutorial trains a 270M-parameter Gemma 3 to turn an image **caption** into two
-lists. The input is text. For “A thermos of mint tea sits beside two oat biscuits,”
-the expected answer has two lines.
+This project is based on Daniel Bourke’s *Learn Hugging Face* tutorial, where he
+fine-tunes Gemma 3 270M on FoodExtract-1k to extract food and drinks from text.
+[Read the original tutorial](https://www.learnhuggingface.com/notebooks/hugging_face_llm_full_fine_tune_tutorial).
+
+For the caption “A thermos of mint tea sits beside two oat biscuits,” the expected
+answer has two lines.
 
 ```text
 food_items: ['oat biscuits']
