@@ -1,177 +1,175 @@
-# Gemma fine-tuning tutorial
+# Teach Gemma 3 to extract food and drinks
 
-Enter the development shell with `nix develop`, or run `direnv allow` if
-you use direnv. Nix provides `uv`, the C compiler, `just`, the Hugging Face
-CLI and `pqrs`.
+This tutorial trains a 270M-parameter Gemma 3 to turn an image **caption** into two
+lists. The input is text. For “A thermos of mint tea sits beside two oat biscuits,”
+the expected answer has two lines.
 
-## Set up Python on the DGX Spark
+```text
+food_items: ['oat biscuits']
+drink_items: ['mint tea']
+```
+
+We use **offline distillation**. A larger Gemma 4 A4B model reads synthetic captions
+and writes proposed answers. A reviewer checks those answers. We then fine-tune
+Gemma 3 on the accepted examples mixed with the labeled FoodExtract training split.
+At inference time, Gemma 3 generates both lists on its own.
+
+## Set up the Spark
+
+From the repository root, enter the Nix shell and install the pinned Python environment.
 
 ```sh
 nix develop
 just setup
-uv run python
 ```
 
-`just setup` uses uv-managed CPython 3.12.14 and installs the versions in
-`uv.lock` into `.venv/`. This environment targets Linux ARM64 and uses the
-Spark's NVIDIA driver. PyTorch comes from the official CUDA 13.0 wheel index.
-Transformers provides `AutoTokenizer` and `AutoModelForCausalLM`, and PyArrow
-reads the FoodExtract Parquet file.
+The shell supplies `uv`, `just`, `hf`, and `pqrs`. uv manages CPython 3.12 and
+installs the ARM64 CUDA 13 build of PyTorch against the Spark's NVIDIA driver.
+The lockfile pins the corrected ARM64 cuSPARSELt wheel. [PyTorch packaging issue](https://github.com/pytorch/pytorch/issues/202632)
 
-Use `uv run python your_script.py` for scripts. To check GPU access from the shell:
+For first-time setup, request access to the student weights with your Hugging Face
+account and run `hf auth login`. The first run fetches the pinned student revision
+and FoodExtract dataset into the Hugging Face cache. [Gemma 3 270M IT](https://huggingface.co/google/gemma-3-270m-it) · [FoodExtract-1k](https://huggingface.co/datasets/mrdbourke/FoodExtract-1k)
+
+The teacher uses the Spark's CUDA build of llama.cpp at
+`~/git/llama.cpp/build-gpu/bin/llama-server` and the Q8_0 weights in
+`~/models/gguf/gemma4-26b-a4b/`. On another Spark, set `LLAMA_SERVER` to
+your CUDA-built binary and `A4B_GGUF` to the GGUF file. The teacher used here
+was tested with llama.cpp revision `74bca3950054eed1795f525cb9cf06bfe796492d`.
+If you need the weights, download the one text-model file.
 
 ```sh
-uv run python -c 'import torch; print(torch.__version__, torch.cuda.get_device_name())'
+hf download unsloth/gemma-4-26B-A4B-it-GGUF gemma-4-26B-A4B-it-Q8_0.gguf \
+  --revision 033f1ad73e950e049fd521ae599b3e5573a1517d \
+  --local-dir ~/models/gguf/gemma4-26b-a4b
 ```
 
-The lockfile uses NVIDIA's `nvidia-cusparselt-cu13==0.8.1.post1` to correct
-the ARM64 wheel tag. Its GPU library is byte-identical to 0.8.1. PyTorch
-2.13.0 pins the original release, so `uv pip check` reports this version
-difference. [Upstream packaging issue](https://github.com/pytorch/pytorch/issues/202632)
+## 1. Prepare the synthetic captions
 
-## Run the tutorial
-
-Request access to [google/gemma-3-270m-it](https://huggingface.co/google/gemma-3-270m-it)
-with your Hugging Face account. Once approved, use `hf auth login` in the
-dev shell or supply an existing `HF_TOKEN` with read access to the model.
+The repo includes the 128 unlabeled captions for this tutorial, one JSON object
+per line with a single `sequence` field. You can inspect the input before running
+a model. [Teacher input](datasets/teacher-captions.jsonl)
 
 ```sh
-nix develop -c just train
+head -3 datasets/teacher-captions.jsonl
 ```
 
-On the first run, Transformers fetches the Gemma weights and tokenizer, and
-Datasets loads the FoodExtract training split. The model revision is pinned in
-`train.py` and the dataset revision in `foodextract.py`. Hugging Face caches the Hub files and the prepared dataset under
-`~/.cache/huggingface/` by default. After a successful first run, you can use
-`HF_HUB_OFFLINE=1 just train` in the dev shell.
+We balanced the batch across four situations. You can use this prompt to
+generate more captions.
 
-To train with 48 additional synthetic captions, run this from the dev shell:
+> Write 128 original, natural image captions. Give me 32 with food only,
+> 32 with drinks only, 32 with both, and 32 with neither. Vary length,
+> voice, setting, and the order of items. Include ordinary
+> meals and some cases where context matters, such as beer bread or an empty
+> cider bottle. Make it clear what is present. Return JSON Lines with only a
+> `sequence` field. Leave extraction to the labeler.
+
+Keep evaluation captions out of this file. The labeler checks for normalized
+duplicates within the batch and overlap with the held-out captions.
+
+## 2. Ask the teacher for answers
+
+In one dev-shell terminal, start A4B and wait for the model to load.
 
 ```sh
-just train --with-synthetic
+just teacher
 ```
 
-The examples in `datasets/synthetic-foodextract.jsonl` pair each caption with
-food and drink lists. The script adds them to training after splitting FoodExtract,
-evaluates on the same 142 FoodExtract validation captions, and saves to `checkpoints/sdpa-synthetic/`.
-
-To compare two 32-caption drink supplements on top of those 48 examples:
+In a second dev-shell terminal, run the labeler.
 
 ```sh
-just train --drink-experiment contrast
-just train --drink-experiment positive
+just label
 ```
 
-Both arms include the 16 captions in `datasets/drinks-served.jsonl`. The
-contrast arm adds 16 paired examples with ingredients, condiments or empty
-containers. The positive control adds 16 more captions with served drinks.
-Checkpoints go to `checkpoints/sdpa-drinks-contrast/` and
-`checkpoints/sdpa-drinks-positive/`, respectively.
+It sends one caption at a time to llama.cpp on `127.0.0.1:8080` with greedy
+decoding. You see each answer as it arrives. The finished batch goes into
+`checkpoints/foodextract/answers.jsonl`. Each row contains the original
+`sequence`, the teacher's two-line `reply`, and `"review": "pending"`.
+You can now stop the teacher with Ctrl-C in the first terminal.
 
-To inspect the cached training shard from the dev shell:
+## 3. Review what the student will learn
 
 ```sh
-shard=$(hf download mrdbourke/FoodExtract-1k data/train-00000-of-00001.parquet \
-  --repo-type dataset --revision 444b184ce8ae14735f2b8043359f87ddb4b8e3ef --quiet)
-pqrs schema "$shard"
+just review
 ```
 
-## Try a trained checkpoint
+This opens `checkpoints/foodextract/reviewed.jsonl` in your editor. The first
+invocation copies the raw answers. Later invocations reopen your working copy.
+Read the caption alongside **both** lists. Mark each row `accept` or `reject`.
+Training stops if any decisions are pending or an accepted reply is malformed.
 
-From the dev shell, pass a saved checkpoint directory and a caption:
+The rule is to extract items actually present, preserve their specific names,
+and omit quantities and vessels. “A cup of mint tea” contributes `mint tea`.
+“There was supposed to be punch, but all we set out was carrot cake” contributes
+only `carrot cake`. A4B once listed orange soda because a sign advertised it.
+That row was rejected. The supplied review accepted 125 of 128 answers.
+[Reviewed batch](datasets/a4b-teacher.jsonl) · [Prompt shared by teacher and student](foodextract.py)
+
+If you have already reviewed this batch, place your existing `reviewed.jsonl`
+in the run directory and continue at step 4. The repo includes the completed
+review so you can also reproduce the training step directly.
 
 ```sh
-just run checkpoints/checkpoint-80 "A bowl of ramen and a glass of lemonade."
+mkdir -p checkpoints/foodextract
+cp -n datasets/a4b-teacher.jsonl checkpoints/foodextract/reviewed.jsonl
 ```
 
-The script loads the weights and tokenizer from that directory. It uses the
-training prompt and greedy decoding so you can compare checkpoints on the same caption.
-
-## Inspect the loss for one caption
+## 4. Fine-tune the student
 
 ```sh
-just score checkpoints/checkpoint-80 "A bowl of ramen and a glass of lemonade." --food ramen --drink lemonade
+just train
 ```
 
-Give the expected extraction with `--food` and `--drink`. Repeat a flag for
-multiple items or omit it for an empty list. Each row scores the next token
-given the caption and all preceding **expected** tokens (teacher forcing).
-The table includes the chat template's end-of-turn marker and final newline.
-It reports the raw logit and the probability of the expected token across the
-whole vocabulary. The per-token loss is `-ln(probability)`. The summary averages
-that loss over the reply tokens and counts how often the top prediction matched.
+Every run starts from Google's instruction-tuned `google/gemma-3-270m-it` at
+revision `ac82b4e820549b854eebf28ce6dedaf9fdfa17b3`. FoodExtract revision
+`444b184ce8ae14735f2b8043359f87ddb4b8e3ef` has 1,420 labeled captions.
+We use the dataset's published `gpt-oss-120b-label` answers, split once with
+seed 1, use 1,278 captions for training, and reserve 142 for validation.
+Each accepted teacher answer appears four times per epoch so the smaller synthetic
+batch contributes to the updates. With the supplied review, that makes
+**1,278 + 4 × 125 = 1,778 examples per epoch**.
 
-The scorer zooms in on the expected token with the highest loss and shows the
-assistant prefix and five most likely next tokens there. To explore another
-row from the table, pass its position with `--at N`.
-Change the checkpoint or caption to compare the scores. Use `just run` with
-the same caption to see what happens when the model feeds back its own predictions.
+Both sources become the same kind of training example. The user message contains
+the extraction instructions and caption. The assistant message contains the
+expected two-line answer. TRL's `SFTTrainer` computes next-token cross-entropy
+over the assistant completion. The caption provides context and its tokens are
+masked out of the loss. Backpropagation updates all of Gemma 3's parameters.
 
-## Validation on the held-out split
+The fixed recipe uses three epochs, batch size 16, bfloat16, SDPA, fused AdamW,
+and a learning rate starting at 5e-5 and decaying linearly. Batches group examples
+by length to reduce padding within the 1,024-token limit. The trainer reports
+validation loss each epoch and saves the final weights and tokenizer in
+`checkpoints/foodextract/student/`. [Training code](train.py)
+
+## 5. Run and evaluate Gemma 3
 
 ```sh
-just score --validate checkpoints/sdpa/checkpoint-240
-just score --validate --nonempty checkpoints/sdpa-synthetic/checkpoint-249
+just run "She poured ginger ale beside a plate of dumplings."
+just evaluate
 ```
 
-Validation uses the same greedy generation as `just run` on the trainer's 142
-held-out captions. Use `--nonempty` to score the 65 captions whose reference
-contains at least one food or drink. This subset measures extraction on positive
-examples. Use the full split to also measure behavior on the 77 empty captions.
+Evaluation uses the same prompt and greedy generation as `just run`. It grades the
+142 FoodExtract validation captions and a separate set of 128 balanced synthetic
+captions. **Both lists exact** counts captions where every expected item lands in
+the correct category with no extras. Item precision measures how many predicted
+items are correct. Recall measures how many expected items were recovered.
+Matching ignores case, whitespace, ordering and duplicates. A malformed answer
+fails exact match. [Synthetic evaluation set](datasets/foodextract-eval-128.jsonl)
 
-Each reply must contain two labeled lines in prompt order, each with a list of
-item strings. Item matching ignores case, whitespace differences, order and
-duplicates. A malformed reply fails exact match, recovers zero items and counts
-as a miss for every reference item. The scorer reports the malformed count,
-exact matches, per-category item precision and recall pooled over the captions,
-and mean per-caption F1. When both prediction and reference are empty for a
-category, a valid reply scores 1 for that category's per-caption F1.
+To see why a score moved, open `foodextract-predictions.jsonl` or
+`synthetic-predictions.jsonl` in the run directory. Each row includes the
+caption, reference lists, and Gemma 3's actual reply. The two evaluation sets
+cover different caption distributions, so read their scores separately.
 
-The [six-checkpoint comparison](reports/foodextract-nonempty.md) includes
-the per-epoch metrics and paired predictions from the original and synthetic runs.
+With the supplied review, one Spark run completed 336 optimizer updates in
+123 seconds of training. The resulting student produced the following scores.
 
-Use `--save-predictions FILE` with `--validate` to save one JSON object per
-caption with its reference items and raw reply. Omit `--nonempty` when
-measuring drink precision across the full split. The [drink experiment](reports/drink-precision.md)
-compares the original 48 synthetic examples with both drink supplements.
+| Evaluation captions | Both lists exact | Drink precision | Drink recall | Malformed replies |
+|---|---:|---:|---:|---:|
+| FoodExtract holdout | 82/142 (57.7%) | 10/16 (62.5%) | 10/30 (33.3%) | 11 |
+| Balanced synthetic holdout | 82/128 (64.1%) | 57/69 (82.6%) | 57/93 (61.3%) | 1 |
 
-## Continue training standalone Gemma
-
-Start from the original 48-example synthetic checkpoint. This run adds 492
-two-photo examples built from the existing training captions and their labels.
-It updates the Gemma weights for two more epochs and writes a separate run to
-`checkpoints/gemma-paired/`.
-
-```sh
-just train --continue-with-pairs checkpoints/sdpa-synthetic/checkpoint-249
-just score --validate checkpoints/gemma-paired/checkpoint-228
-just score --validate --examples datasets/drinks-check.jsonl checkpoints/gemma-paired/checkpoint-228
-just score --validate --examples datasets/foodextract-eval-128.jsonl checkpoints/gemma-paired/checkpoint-228
-```
-
-`datasets/drinks-check.jsonl` is a fixed set of 32 hand-written evaluation
-captions. The ordinary `just run CHECKPOINT CAPTION` command runs Gemma alone.
-Step 228 reached 81.0% drink precision on the 142 FoodExtract validation captions,
-80.8% on the 32-caption check, and 61.3% on the separate 128-caption synthetic
-evaluation. [Results and paired comparisons](reports/drink-precision.md)
-
-## Extract drinks with RoBERTa alongside Gemma
-
-The optional RoBERTa classifier copies drink names from the caption. A drink
-must be a complete span proposed by the classifier. It is accepted when
-the classifier exceeds its calibrated threshold or Gemma also names the drink.
-Gemma supplies the food list. Malformed Gemma replies still fail validation.
-
-```sh
-uv run python train_drinks.py checkpoints/roberta-drinks-synthetic --with-synthetic
-just run checkpoints/sdpa-synthetic/checkpoint-249 "A bowl of ramen and a glass of lemonade." \
-  --drink-extractor checkpoints/roberta-drinks-synthetic
-just score --validate checkpoints/sdpa-synthetic/checkpoint-249 \
-  --drink-extractor checkpoints/roberta-drinks-synthetic
-```
-
-The classifier trains and calibrates on separate partitions of the original
-training split. With the original 48-example synthetic Gemma checkpoint this
-pipeline recovered 18 of 30 reference drinks with 5 false drink items across
-the 142 validation captions. The [experiment report](reports/drink-precision.md)
-includes raw Gemma results and per-caption predictions.
+All per-run files live under `checkpoints/foodextract/`. For another run,
+set `FOODEXTRACT_RUN` to a fresh directory before starting. Labeling and training
+protect existing answers and model weights. Earlier experiments and their
+measurements are recorded in [reports](reports/).

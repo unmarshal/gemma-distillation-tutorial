@@ -1,5 +1,8 @@
 # FoodExtract validation on nonempty captions
 
+This report records an earlier training procedure. Follow the [README](../README.md)
+for the current pipeline.
+
 The final synthetic-data checkpoint recovered 256 of 475 labeled food items and
 14 of 30 labeled drinks, versus 151 and 9 for the final original checkpoint.
 Both lists were exactly correct on 10 captions with synthetic training data and

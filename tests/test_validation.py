@@ -1,32 +1,9 @@
 import unittest
 
-from foodextract import paired_training_captions
 from score import parse_items, validation_scores
 
 
 class ValidationTests(unittest.TestCase):
-    def test_paired_training_labels_follow_source_captions(self):
-        rows = [
-            {
-                "sequence": "Rice with tea.",
-                "gpt-oss-120b-label": "{'food_items':['rice'],'drink_items':['tea']}",
-            },
-            {
-                "sequence": "A plate of rice.",
-                "gpt-oss-120b-label": "{'food_items':['Rice'],'drink_items':[]}",
-            },
-            {
-                "sequence": "A bowl of rice.",
-                "gpt-oss-120b-label": "{'food_items':['rice'],'drink_items':[]}",
-            },
-        ]
-        pairs = list(paired_training_captions(rows))
-        self.assertEqual(pairs, list(paired_training_captions(rows)))
-        self.assertEqual(sum(bool(row["drink_items"]) for row in pairs), 2)
-        for row in pairs:
-            self.assertEqual([item.casefold() for item in row["food_items"]], ["rice"])
-            self.assertEqual(row["drink_items"], ["tea"] if "tea" in row["sequence"] else [])
-
     def test_malformed_reply_cannot_match_empty_reference(self):
         empty = {"food_items": [], "drink_items": []}
         exact, malformed, scores, _ = validation_scores(

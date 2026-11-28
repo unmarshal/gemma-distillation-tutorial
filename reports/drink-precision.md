@@ -1,5 +1,65 @@
 # Drink extraction on the full FoodExtract validation split
 
+Historical experiment record. The commands and prompts below refer to the
+versions used for those measurements. The current tutorial is in the [README](../README.md).
+
+## A4B distillation into Gemma 3
+
+We wrote 128 training-only captions and sent their text to the local Gemma 4
+26B A4B IT Q8 teacher with greedy decoding. Its labeling prompt asks for the
+actual food or beverage name, including its variety and omitting the serving
+vessel. I checked every generated pair of lists against its caption. Three
+answers failed review. A4B picked up soda on a sign, omitted a waffle and
+reported cherries in a drawing. All raw answers and decisions are in the
+[reviewed batch](../datasets/a4b-teacher.jsonl).
+
+The 125 accepted captions comprised 32 drink-only, 32 mixed, 30 food-only and
+31 empty examples. None duplicated a caption in the replay data or the three
+evaluation sets after case and whitespace normalization. The maximum word
+trigram Jaccard similarity between a new caption and any evaluation caption
+was 0.10. The evaluation sets have been used in earlier experiments.
+
+Both training runs started at `gemma-paired/checkpoint-228` with a fresh
+optimizer. Both included the 1,278 original training captions and the 48
+earlier synthetic ones. The distillation run added the 125 accepted answers
+four times each. The replay control filled those 500 slots by sampling from
+the original 1,326 examples with replacement (seed 42). Each ran one epoch,
+115 full-parameter updates with batch size 16 and a linear learning-rate
+schedule starting at 1.5e-5. We scored the final checkpoints by standalone
+greedy generation using the same student prompt and parser.
+
+```sh
+just train --distill-from checkpoints/gemma-paired/checkpoint-228
+just train --distill-from checkpoints/gemma-paired/checkpoint-228 --replay-control
+```
+
+| Evaluation set | Gemma 3 weights | Both lists exact | Drink precision | Drink recall | Drink predicted on drink-free captions |
+|---|---|---:|---:|---:|---:|
+| Balanced 128 | Starting checkpoint | 59/128 | 57/93 (61.3%) | 57/93 (61.3%) | 18/64 |
+| Balanced 128 | Replay control | 66/128 | 63/91 (69.2%) | 63/93 (67.7%) | 15/64 |
+| Balanced 128 | A4B-distilled | 82/128 | 60/72 (83.3%) | 60/93 (64.5%) | 5/64 |
+| FoodExtract | Starting checkpoint | 87/142 | 17/21 (81.0%) | 17/30 (56.7%) | 1/121 |
+| FoodExtract | Replay control | 88/142 | 13/19 (68.4%) | 13/30 (43.3%) | 0/121 |
+| FoodExtract | A4B-distilled | 86/142 | 14/23 (60.9%) | 14/30 (46.7%) | 0/121 |
+| Short 32 | Starting checkpoint | 20/32 | 21/26 (80.8%) | 21/23 (91.3%) | 3/12 |
+| Short 32 | Replay control | 21/32 | 17/23 (73.9%) | 17/23 (73.9%) | 2/12 |
+| Short 32 | A4B-distilled | 22/32 | 16/21 (76.2%) | 16/23 (69.6%) | 1/12 |
+
+On the balanced set, drinks invented from empty containers or incidental
+words became less common. For the caption about tuna sandwiches in an empty
+tea tin, the starting model extracted the sandwiches and added tea. The
+distilled student extracted just the sandwiches. It also made fewer food
+predictions and missed six more reference food items (91/111 recovered,
+down from 97/111). A4B itself reached 116/128 fully correct on this set.
+
+FoodExtract drink recall fell by three items, including a drop from 5/10
+to 3/10 on the subset tagged real. The distilled model also missed five more
+drinks on the 32-caption check. The clearest gain in this run was drink
+precision on the balanced synthetic captions. The comparison uses one seed
+and measures the combined effect of the new captions, reviewed labels and
+their sampling weight. [Balanced replies](foodextract-eval-128-predictions.jsonl)
+· [FoodExtract replies](drink-precision-predictions.jsonl) · [Short-caption replies](drinks-check-predictions.jsonl)
+
 ## Improving standalone Gemma
 
 Starting at `sdpa-synthetic/checkpoint-249`, we continued full-parameter SFT on the 1,278 FoodExtract training captions, the original 48 synthetic captions, and 492 new pairs. Each pair describes two photos and combines their existing labels in caption order. A pair contains a labeled drink in 328 cases and no labeled drink in 164 cases. The learning rate decreased linearly from 2e-5 over 228 updates at batch size 16. All three checkpoints below use identical prompts, greedy decoding and the same strict parser. Gemma generates both lists in one pass.
@@ -40,6 +100,51 @@ just score --validate --examples datasets/foodextract-eval-128.jsonl checkpoints
 ```
 
 The evaluation file had SHA-256 `b4fc7c92b7b7f8d538a7c40461c881c4cbd36ac8e586f0871d2c7551534330ce` for both runs. [Evaluation captions and labels](../datasets/foodextract-eval-128.jsonl) · [Paired model replies](foodextract-eval-128-predictions.jsonl)
+
+### Stock Gemma 4 E2B versus tuned Gemma 3 270M
+
+We downloaded `google/gemma-4-E2B-it` revision `4adf15748de9e1a0097b6274cee9c15836c41c37` and used its released weights directly. Both models received the original extraction instructions and examples through their own chat templates. We used greedy decoding, thinking disabled and a 256-token output cap. The scorer compared each model's assistant content with the same frozen references and two-line parser.
+
+| Model | Drink precision | Drink recall | Food precision | Food recall | Both lists exact | Drink predicted on drink-free captions |
+|---|---:|---:|---:|---:|---:|---:|
+| Tuned Gemma 3 270M (step 228) | 57/93 (61.3%) | 57/93 (61.3%) | 97/147 (66.0%) | 97/111 (87.4%) | 59/128 | 18/64 |
+| Stock Gemma 4 E2B IT | 74/99 (74.7%) | 74/93 (79.6%) | 108/130 (83.1%) | 108/111 (97.3%) | 90/128 | 12/64 |
+
+Both produced 128 valid replies. Gemma 4 recovered 17 additional drinks and produced 11 fewer false drink items. It returned an empty drink list for the milk crate, tea cosy and empty wine rack. It still extracted coffee from the coffee table and lemonade from the enamel sign. Among the 25 multi-drink captions it got all drink names right on 16, up from 11.
+
+The paired gain in drink precision was 13.5 percentage points (approximate 95% interval +2.4 to +24.1 points). For Gemma 4's measured 74.7% precision, the interval was 66.0%–83.0%. These are percentile intervals from 10,000 paired caption resamples within the four reference groups, seed 42. This comparison uses one balanced synthetic set.
+
+Latency was measured for individual captions on a single DGX Spark GB10, in BF16 with the locked Transformers stack. Each model ran separately in dataset order after three unscored warm-up requests. Wall-clock timing spanned prompt tokenization through decoded assistant text with CUDA synchronized at both boundaries. Loading the model was outside the timing interval. Another process was resident on the GPU during the benchmark.
+
+| Model | Median per caption | 95th percentile | Total for 128 |
+|---|---:|---:|---:|
+| Tuned Gemma 3 270M | 0.180 s | 0.281 s | 23.9 s |
+| Stock Gemma 4 E2B IT | 1.429 s | 2.136 s | 184.1 s |
+
+An earlier 270M timing pass that overlapped the model download had a median of 0.402 s. The table uses the two runs made with the same chat decoding code. The 270M replies matched all 128 previously recorded outputs exactly. Per-caption wall times in milliseconds are stored alongside the [paired assistant replies](foodextract-eval-128-predictions.jsonl).
+
+### Gemma 4 A4B MoE versus E2B at Q8
+
+We ran the instruction-tuned A4B and E2B GGUFs on the same DGX Spark using the CUDA build of llama.cpp at `74bca3950054eed1795f525cb9cf06bfe796492d`. Both used Q8_0 weights, full GPU layer offload, flash attention, a 2,048-token context, and one request at a time. The Spark already held the 26.86 GB A4B file. The comparison used the 5.05 GB E2B Q8_0 file. [A4B checkpoint revision](https://huggingface.co/unsloth/gemma-4-26B-A4B-it-GGUF/tree/033f1ad73e950e049fd521ae599b3e5573a1517d) · [E2B checkpoint revision](https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/tree/0314792d7f1f7e229411f620751375812bb9faf2)
+
+The client sent the existing extraction prompt through each model's chat template to a temporary loopback server. Thinking was disabled. Requests used temperature zero, a 256-token output cap, and `cache_prompt=false`. Three warm-ups preceded the 128 measured captions in dataset order. Wall-clock time includes the local request and the full decoded reply and excludes model loading. Decode throughput pools generated tokens and server-reported decode time across the run. A separate GPU workload was present during the experiment.
+
+| Q8_0 model | Drink precision | Drink recall | Both lists exact | Drink predicted on drink-free captions | Median latency | p95 latency | Decode tokens/s |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Gemma 4 E2B IT | 74/99 (74.7%) | 74/93 (79.6%) | 89/128 | 12/64 | 1.073 s | 1.603 s | 21.3 |
+| Gemma 4 26B A4B IT | 88/98 (89.8%) | 88/93 (94.6%) | 116/128 | 4/64 | 1.570 s | 2.163 s | 16.0 |
+
+A4B took 0.50 s longer per caption at the median and got 27 more captions entirely right. The full runs took 135.6 s for E2B and 201.4 s for A4B. A4B generated 2,375 output tokens versus 2,432 for E2B. The inference server reported zero cached prompt tokens for every scored request, and both models produced valid replies for all 128 captions.
+
+A4B correctly left drinks empty for the coffee table and the lemonade sign. It still reported water for an empty water bottle and coffee for a stain. All five missed reference drink items were near-matches under strict string scoring, including `can of tonic water` for `tonic water` and `agua fresca` for `watermelon agua fresca`. A4B also recovered 108/111 food items with 114 food predictions, compared with E2B's 108/111 with 132 predictions. [Paired replies, wall times and server token timings](foodextract-eval-128-predictions.jsonl)
+
+The A4B package contained an older chat template. With thinking off, llama.cpp appended a closed, empty thought channel to its generation prompt. The E2B prompt ended at the model-turn marker. Neither model returned reasoning content. Each file can be served with the following settings, using its own GGUF path.
+
+```sh
+llama-server -m "$weights" --host 127.0.0.1 --port 8088 -ngl 999 \
+  --fit off --load-mode dio --flash-attn on -c 2048 -np 1 --cache-ram 0 \
+  --jinja --reasoning off --temp 0
+```
 
 ### Checking for overfitting
 

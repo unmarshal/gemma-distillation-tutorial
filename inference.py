@@ -3,32 +3,7 @@ from pathlib import Path
 
 from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
 
-from drink_spans import DrinkExtractor
-from foodextract import parse_items
-
-EXTRACTION_INSTRUCTIONS = """Extract the food and drink items from the image caption.
-Return exactly two lines in the format below. Use [] for a category with no items.
-
-Input text: Hello my name is Daniel.
-Output:
-food_items: []
-drink_items: []
-
-Input text: A plate of rice cakes, salmon, cottage cheese and small cherry tomatoes with a cup of tea.
-Output:
-food_items: ['rice cakes', 'salmon', 'cottage cheese', 'cherry tomatoes']
-drink_items: ['cup of tea']
-
-Return only the formatted output and nothing else."""
-
-
-def extraction_prompt(caption):
-    content = f"{EXTRACTION_INSTRUCTIONS}\n\nTarget input text: {caption}"
-    return [{"role": "user", "content": content}]
-
-
-def extraction_target(food_items, drink_items):
-    return f"food_items: {food_items}\ndrink_items: {drink_items}"
+from foodextract import extraction_prompt
 
 
 def checkpoint_directory(value):
@@ -61,19 +36,15 @@ def extraction_pipeline(checkpoint):
     return pipe
 
 
-def generate_extraction(pipe, caption, drink_extractor=None):
+def generate_extraction(pipe, caption):
     reply = pipe(
-        extraction_prompt(caption), return_full_text=False, clean_up_tokenization_spaces=False
+        extraction_prompt(caption),
+        return_full_text=True,
+        clean_up_tokenization_spaces=False,
+        tokenizer_encode_kwargs={"enable_thinking": False},
     )
-    text = reply[0]["generated_text"]
-    if drink_extractor is None:
-        return text
-    parsed = parse_items(text)
-    if parsed is None:
-        return text
-    food_line = text.strip().splitlines()[0]
-    drinks = drink_extractor.extract(caption, parsed["drink_items"])
-    return f"{food_line}\ndrink_items: {drinks!r}"
+    # The chat pipeline uses the checkpoint's template to separate content from control tokens.
+    return reply[0]["generated_text"][-1].get("content", "")
 
 
 def main():
@@ -84,14 +55,8 @@ def main():
         "checkpoint", type=checkpoint_directory, help="Trainer checkpoint directory"
     )
     parser.add_argument("caption", help="Image caption to analyze")
-    parser.add_argument(
-        "--drink-extractor",
-        type=checkpoint_directory,
-        help="Use this trained span classifier for the drink list",
-    )
     args = parser.parse_args()
-    drinks = DrinkExtractor.load(args.drink_extractor) if args.drink_extractor else None
-    print(generate_extraction(extraction_pipeline(args.checkpoint), args.caption, drinks))
+    print(generate_extraction(extraction_pipeline(args.checkpoint), args.caption))
 
 
 if __name__ == "__main__":

@@ -1,12 +1,32 @@
 """Shared FoodExtract split and two-line reply contract."""
 
 import ast
-import random
+import json
+from pathlib import Path
 
 from datasets import load_dataset
 
+DATA_DIR = Path(__file__).parent / "datasets"
 DATASET_REVISION = "444b184ce8ae14735f2b8043359f87ddb4b8e3ef"
 CATEGORIES = ("food_items", "drink_items")
+
+INSTRUCTIONS = """Read the caption and list only the foods and beverages actually present.
+Use the specific item names from the caption, in order, once each. Keep the name's
+flavor or variety. Omit quantities, serving vessels and incidental visual details.
+Treat a prepared dish as one item. Include separate sides and drinks.
+Exclude imagined, depicted, written, absent or merely requested items.
+An empty container, furniture, or a flavor name alone does not establish a beverage.
+Return exactly two lines with Python lists of strings. Use [] for an empty list.
+food_items: [...]
+drink_items: [...]"""
+
+
+def extraction_prompt(caption):
+    return [{"role": "user", "content": f"{INSTRUCTIONS}\n\nCaption: {caption}"}]
+
+
+def extraction_target(food_items, drink_items):
+    return f"food_items: {food_items}\ndrink_items: {drink_items}"
 
 
 def load_splits():
@@ -20,33 +40,6 @@ def item_key(text):
 
 def normalized_items(items):
     return {item_key(item) for item in items}
-
-
-def paired_training_captions(train):
-    """Compose two labeled training photos and preserve their item order."""
-    rng = random.Random(42)
-    rows = [(row["sequence"], ast.literal_eval(row["gpt-oss-120b-label"])) for row in train]
-    drinks = [row for row in rows if row[1]["drink_items"]]
-    food_only = [
-        row
-        for row in rows
-        if row[1]["food_items"] and not row[1]["drink_items"] and len(row[0]) < 400
-    ]
-    without_drinks = [row for row in rows if not row[1]["drink_items"]]
-    # Include paired negatives so the two-photo wording cannot itself imply a drink.
-    anchors = drinks * 2 + rng.sample(without_drinks, len(drinks))
-    for anchor in anchors:
-        companion = rng.choice(food_only)
-        if anchor == companion:
-            continue
-        first, second = rng.sample([anchor, companion], k=2)
-        labels = {}
-        for category in CATEGORIES:
-            unique = {}
-            for name in first[1][category] + second[1][category]:
-                unique.setdefault(item_key(name), name)
-            labels[category] = list(unique.values())
-        yield {"sequence": f"First photo: {first[0]}\n\nSecond photo: {second[0]}", **labels}
 
 
 def parse_items(text):
@@ -70,3 +63,43 @@ def parse_items(text):
             return None
         result[key] = normalized_items(items)
     return result
+
+
+def json_rows(path):
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            if line.strip():
+                yield json.loads(line)
+
+
+def checked_rows(rows, held_out):
+    seen = set()
+    for row in rows:
+        caption = row["sequence"]
+        key = item_key(caption)
+        if not key or key in held_out or key in seen:
+            raise ValueError(f"Blank, duplicate, or held-out caption: {caption!r}")
+        seen.add(key)
+        yield row
+
+
+def held_out_captions(validation):
+    held_out = {item_key(row["sequence"]) for row in validation}
+    for filename in ("foodextract-eval-128.jsonl", "drinks-check.jsonl"):
+        held_out.update(item_key(row["sequence"]) for row in json_rows(DATA_DIR / filename))
+    return held_out
+
+
+def reviewed_rows(path, validation):
+    accepted = []
+    for row in checked_rows(json_rows(path), held_out_captions(validation)):
+        if row["review"] == "reject":
+            continue
+        if row["review"] != "accept":
+            raise ValueError(f"Finish reviewing {path} before training")
+        if parse_items(row["reply"]) is None:
+            raise ValueError(f"Malformed accepted reply for {row['sequence']!r}")
+        accepted.append(row)
+    if not accepted:
+        raise ValueError(f"No accepted teacher answers in {path}")
+    return accepted

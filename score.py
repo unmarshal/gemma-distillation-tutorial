@@ -8,13 +8,17 @@ from pathlib import Path
 import torch
 from trl.data_utils import common_prefix_length
 
-from drink_spans import DrinkExtractor
-from foodextract import CATEGORIES, load_splits, normalized_items, parse_items
+from foodextract import (
+    CATEGORIES,
+    extraction_prompt,
+    extraction_target,
+    load_splits,
+    normalized_items,
+    parse_items,
+)
 from inference import (
     checkpoint_directory,
     extraction_pipeline,
-    extraction_prompt,
-    extraction_target,
     generate_extraction,
     load_checkpoint,
 )
@@ -88,8 +92,7 @@ def run_validation(args):
     if not examples:
         raise ValueError(f"No examples to evaluate from {source}")
     pipe = extraction_pipeline(args.checkpoint)
-    drinks = DrinkExtractor.load(args.drink_extractor) if args.drink_extractor else None
-    replies = [generate_extraction(pipe, ex["sequence"], drinks) for ex in examples]
+    replies = [generate_extraction(pipe, ex["sequence"]) for ex in examples]
     if args.save_predictions:
         with args.save_predictions.open("w", encoding="utf-8") as output:
             for example, reply in zip(examples, replies, strict=True):
@@ -155,14 +158,7 @@ def main():
         metavar="FILE",
         help="Write the validation captions, reference items and raw replies as JSON Lines",
     )
-    parser.add_argument(
-        "--drink-extractor",
-        type=checkpoint_directory,
-        help="Use a trained beverage span classifier during validation",
-    )
     args = parser.parse_args()
-    if args.drink_extractor and not args.validate:
-        parser.error("--drink-extractor requires --validate")
 
     if args.nonempty and not args.validate:
         parser.error("--nonempty requires --validate")

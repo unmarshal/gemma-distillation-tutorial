@@ -3,9 +3,9 @@ from unittest.mock import Mock
 
 import torch
 
-from drink_spans import DrinkExtractor, drink_offsets, token_labels
+from experiments.drink_spans import DrinkExtractor, drink_offsets, token_labels
 from inference import generate_extraction
-from train_drinks import choose_cutoff
+from experiments.train_drinks import choose_cutoff
 
 
 class DrinkSpanTests(unittest.TestCase):
@@ -17,17 +17,17 @@ class DrinkSpanTests(unittest.TestCase):
         offsets = [(0, 0), (0, 4), (5, 8), (9, 12), (0, 0)]
         self.assertEqual(token_labels(offsets, [(0, 8)]), [-100, 1, 2, 0, -100])
 
-    def test_optional_drink_classifier_preserves_food_and_malformed_replies(self):
-        drinks = Mock()
-        drinks.extract.return_value = ["Tea"]
-        pipe = Mock(return_value=[{"generated_text": "food_items: ['Rice']\ndrink_items: []"}])
+    def test_only_the_final_assistant_content_is_scored(self):
+        messages = [
+            {"role": "user", "content": "A coffee table."},
+            {"role": "assistant", "thinking": "A piece of furniture."},
+        ]
+        pipe = Mock(return_value=[{"generated_text": messages}])
+        self.assertEqual(generate_extraction(pipe, "A coffee table."), "")
+        self.assertTrue(pipe.call_args.kwargs["return_full_text"])
         self.assertEqual(
-            generate_extraction(pipe, "Tea and rice", drinks),
-            "food_items: ['Rice']\ndrink_items: ['Tea']",
+            pipe.call_args.kwargs["tokenizer_encode_kwargs"], {"enable_thinking": False}
         )
-        pipe.return_value = [{"generated_text": "food_items: []"}]
-        self.assertEqual(generate_extraction(pipe, "Tea", drinks), "food_items: []")
-        drinks.extract.assert_called_once_with("Tea and rice", set())
 
     def test_agreement_accepts_lower_confidence_spans_and_requires_source_evidence(self):
         model = Mock()

@@ -17,7 +17,7 @@ from transformers import (
     set_seed,
 )
 
-from drink_spans import DrinkExtractor, drink_offsets, encode_caption, token_labels
+from experiments.drink_spans import DrinkExtractor, drink_offsets, encode_caption, token_labels
 from foodextract import item_key, load_splits
 
 ENCODER = "FacebookAI/roberta-base"
