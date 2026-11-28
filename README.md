@@ -1,4 +1,4 @@
-# Teach Gemma 3 to extract food and drinks
+# Teaching a Small Gemma Model to Extract Food and Drinks
 
 This tutorial trains a 270M-parameter Gemma 3 to turn an image **caption** into two
 lists. The input is text. For “A thermos of mint tea sits beside two oat biscuits,”

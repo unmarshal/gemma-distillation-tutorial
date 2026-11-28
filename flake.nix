@@ -1,5 +1,5 @@
 {
-  description = "Development shell for the Gemma fine-tuning tutorial";
+  description = "Development shell for the Gemma distillation tutorial";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -21,7 +21,7 @@
       formatter = forAll (
         pkgs:
         pkgs.writeShellApplication {
-          name = "fine-tune-nix-fmt";
+          name = "gemma-distillation-nix-fmt";
           text = ''
             exec ${pkgs.nixfmt}/bin/nixfmt "$@" flake.nix nix/*.nix
           '';
