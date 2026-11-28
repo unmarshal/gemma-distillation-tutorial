@@ -3,6 +3,9 @@ from pathlib import Path
 
 from transformers import AutoModelForCausalLM, AutoTokenizer, pipeline
 
+from drink_spans import DrinkExtractor
+from foodextract import parse_items
+
 EXTRACTION_INSTRUCTIONS = """Extract the food and drink items from the image caption.
 Return exactly two lines in the format below. Use [] for a category with no items.
 
@@ -43,16 +46,8 @@ def load_checkpoint(path):
     return model, tokenizer
 
 
-def main():
-    parser = argparse.ArgumentParser(
-        description="Extract food and drink items using a local SFT checkpoint."
-    )
-    parser.add_argument(
-        "checkpoint", type=checkpoint_directory, help="Trainer checkpoint directory"
-    )
-    parser.add_argument("caption", help="Image caption to analyze")
-    args = parser.parse_args()
-    model, tokenizer = load_checkpoint(args.checkpoint)
+def extraction_pipeline(checkpoint):
+    model, tokenizer = load_checkpoint(checkpoint)
     pipe = pipeline("text-generation", model=model, tokenizer=tokenizer)
     pipe.generation_config.update(
         max_new_tokens=256,
@@ -63,10 +58,40 @@ def main():
         top_k=50,
         disable_compile=True,
     )
+    return pipe
+
+
+def generate_extraction(pipe, caption, drink_extractor=None):
     reply = pipe(
-        extraction_prompt(args.caption), return_full_text=False, clean_up_tokenization_spaces=False
+        extraction_prompt(caption), return_full_text=False, clean_up_tokenization_spaces=False
     )
-    print(reply[0]["generated_text"])
+    text = reply[0]["generated_text"]
+    if drink_extractor is None:
+        return text
+    parsed = parse_items(text)
+    if parsed is None:
+        return text
+    food_line = text.strip().splitlines()[0]
+    drinks = drink_extractor.extract(caption, parsed["drink_items"])
+    return f"{food_line}\ndrink_items: {drinks!r}"
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Extract food and drink items using a local SFT checkpoint."
+    )
+    parser.add_argument(
+        "checkpoint", type=checkpoint_directory, help="Trainer checkpoint directory"
+    )
+    parser.add_argument("caption", help="Image caption to analyze")
+    parser.add_argument(
+        "--drink-extractor",
+        type=checkpoint_directory,
+        help="Use this trained span classifier for the drink list",
+    )
+    args = parser.parse_args()
+    drinks = DrinkExtractor.load(args.drink_extractor) if args.drink_extractor else None
+    print(generate_extraction(extraction_pipeline(args.checkpoint), args.caption, drinks))
 
 
 if __name__ == "__main__":

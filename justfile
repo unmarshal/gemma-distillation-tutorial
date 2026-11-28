@@ -8,7 +8,7 @@ train *args:
 
 # Extract food and drink items from a caption using a saved checkpoint.
 [positional-arguments]
-run checkpoint caption:
+run checkpoint caption *args:
     @uv run python inference.py "$@"
 
 # Inspect next-token predictions for an expected extraction.
